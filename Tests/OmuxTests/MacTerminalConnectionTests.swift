@@ -87,10 +87,40 @@ import Testing
         try await fixture.send("exit", using: first, step: "End the disposable shell")
         _ = try await waitFor("Wait for the disposable shell to exit") { fixture.shell.isRunning ? nil : true }
     }
+
+    @Test func pairedPromptPublishesAttentionAndRecordsOneReply() async throws {
+        let fixture = try MacTerminalConnectionFixture()
+        let client = RemoteTerminalClient()
+        defer {
+            client.disconnect()
+            fixture.close()
+        }
+
+        let invitation = try await fixture.start()
+        _ = try await pair(client, to: invitation, on: fixture.host)
+        let prompt = try await fixture.startPrompt(using: client)
+        let request = UUID()
+        let reply = Data("fixture reply\r".utf8)
+        #expect(!(try await client.acceptedReply(to: prompt.terminalID, attention: prompt.attentionID, replyID: request)))
+
+        try await client.reply(reply, to: prompt.terminalID, attention: prompt.attentionID, replyID: request)
+        #expect(try await client.acceptedReply(to: prompt.terminalID, attention: prompt.attentionID, replyID: request))
+        try await client.reply(reply, to: prompt.terminalID, attention: prompt.attentionID, replyID: request)
+
+        let replies = try await fixture.finishPrompt(using: client)
+        #expect(replies == ["fixture reply"], "Retrying the same receipt must not write another reply.")
+        let terminal = try await fixture.listShell(using: client, step: "Check that the answered prompt is no longer advertised")
+        #expect(terminal.attentionID == nil)
+    }
 }
 
 @MainActor
-private struct MacTerminalConnectionFixture {
+struct MacTerminalConnectionFixture {
+    struct Prompt {
+        let terminalID: UUID
+        let attentionID: UUID
+    }
+
     let directory: URL
     let workspaceID = UUID()
     let host: RemoteSessionHost
@@ -134,6 +164,26 @@ private struct MacTerminalConnectionFixture {
 
     func send(_ command: String, using client: RemoteTerminalClient, step: String) async throws {
         try await runStep(step) { try await client.send(Data((command + "\r").utf8), to: shell.id) }
+    }
+
+    func startPrompt(using client: RemoteTerminalClient) async throws -> Prompt {
+        let command = #": > omux-prompt-replies; printf '\nOMUX_PROMPT_READY\n'; while IFS= read -r reply; do [ "$reply" = OMUX_PROMPT_END ] && break; printf '%s\n' "$reply" >> omux-prompt-replies; done; printf '\nOMUX_PROMPT_FINISHED\n'"#
+        try await send(command, using: client, step: "Start the disposable prompt reader")
+        _ = try await snapshot(from: client, step: "Wait for the shell to read replies") { $0 == "OMUX_PROMPT_READY" }
+        shell.reportActivity(.blocked, newEvent: true)
+        return try await waitFor("Wait for the host to publish the prompt") {
+            let terminal = try await listShell(using: client, step: "List the waiting shell")
+            guard terminal.activity == .blocked, let attention = terminal.attentionID else { return nil }
+            return Prompt(terminalID: terminal.id, attentionID: attention)
+        }
+    }
+
+    func finishPrompt(using client: RemoteTerminalClient) async throws -> [String] {
+        // Queue a boundary after the replies so the transcript includes all preceding input.
+        try await send("OMUX_PROMPT_END", using: client, step: "End the disposable prompt reader")
+        _ = try await snapshot(from: client, step: "Wait for the reply transcript") { $0 == "OMUX_PROMPT_FINISHED" }
+        let transcript = try String(contentsOf: directory.appending(path: "omux-prompt-replies"), encoding: .utf8)
+        return transcript.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
     }
 
     func snapshot(from client: RemoteTerminalClient, step: String, matching lineMatches: (String) -> Bool) async throws -> [String] {

@@ -39,7 +39,7 @@ Run the harness from the repository root using the same macOS and Xcode setup as
 swift test --build-system native --filter MacTerminalConnectionTests
 ```
 
-The test pairs a local client, lists the shell, and verifies command output through a terminal snapshot. It disconnects the first client, pairs a fresh client, and checks the original session ID, recorded output, shell PID, and command counter. A failure names the step that failed, and the fixture closes both clients, stops the host, and tears down the shell.
+The harness pairs a local client, lists the shell, and checks command output through terminal snapshots. The reconnect test uses the saved pairing and checks the original session ID, output, shell PID, and command counter. The prompt test waits for the host to publish an attention ID and checks the shell’s transcript to verify that retrying a reply receipt delivers one line. Failures identify the step, and the fixture stops the host and removes the disposable shell and transcript.
 
 ## Open a pull request
 
