@@ -10,7 +10,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone terminal scroll probe
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -27,12 +27,8 @@ jobs:
               exit 1
             }
           tail -4 "$RUNNER_TEMP/omux-build.log"
-      - name: Boot iPhone simulator and build the probe
+      - name: Build the probe app
         run: |
-          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
-          device=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); print(next(d["udid"] for runtime, devices in sorted(data["devices"].items(), reverse=True) if "SimRuntime.iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))' "$RUNNER_TEMP/simulators.json")
-          echo "OMUX_TEST_DEVICE=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device"
           python3 - <<'PY'
           from pathlib import Path
           app = Path("Mobile/OmuxMobile/OmuxMobileApp.swift")
@@ -48,6 +44,15 @@ jobs:
               tail -120 "$RUNNER_TEMP/omux-probe-build.log"
               exit 1
             }
+      - name: Boot an available iPhone simulator
+        timeout-minutes: 4
+        run: |
+          echo "Listing installed iOS Simulator devices"
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+          device=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); print(next(d["udid"] for runtime, devices in sorted(data["devices"].items(), reverse=True) if "SimRuntime.iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))' "$RUNNER_TEMP/simulators.json")
+          echo "OMUX_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+          echo "Booting iPhone simulator"
+          xcrun simctl boot "$device"
       - name: Check initial position, follow, and switching terminals
         run: |
           xcrun simctl bootstatus "$OMUX_TEST_DEVICE" -b
