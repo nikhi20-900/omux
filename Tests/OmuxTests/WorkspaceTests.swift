@@ -255,6 +255,40 @@ private func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: Str
 }
 
 @MainActor
+@Test func markdownKeepsTableRowsColumnsAndInlineFormatting() async throws {
+    let blocks = await MarkdownPreview.parse("""
+        | Platform | Status |
+        | --- | ---: |
+        | **macOS** Preview | [Ready](https://example.com) |
+        | | Waiting |
+
+        Following paragraph.
+
+        | Other table |
+        | --- |
+        | Another row |
+        """)
+    #expect(blocks.count == 3)
+    let table = try #require(blocks.first)
+    guard case .table(let columns) = table.kind else {
+        Issue.record("Expected a Markdown table block")
+        return
+    }
+    #expect(columns.map(\.alignment) == [.left, .right])
+    #expect(table.tableRows.map(\.isHeader) == [true, false, false])
+    #expect(table.tableRows.map { $0.cells.map { String($0.characters) } } == [
+        ["Platform", "Status"], ["macOS Preview", "Ready"], ["", "Waiting"],
+    ])
+    let row = try #require(table.tableRows.dropFirst().first)
+    let platform = try #require(row.cells.first)
+    let status = try #require(row.cells.dropFirst().first)
+    #expect(platform.runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true })
+    #expect(status.link?.absoluteString == "https://example.com")
+    #expect(blocks.dropFirst().first.map { String($0.content.characters) } == "Following paragraph.")
+    #expect(blocks.last?.tableRows.map { $0.cells.map { String($0.characters) } } == [["Other table"], ["Another row"]])
+}
+
+@MainActor
 @Test func movingAWorkspaceKeepsItsTabsAndRestoresOnlyInDestinationWindow() throws {
     let suite = "app.omux.tests.windows.\(UUID().uuidString)"
     let preferences = try #require(UserDefaults(suiteName: suite))
