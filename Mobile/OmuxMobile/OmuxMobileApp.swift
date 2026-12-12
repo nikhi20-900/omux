@@ -321,9 +321,14 @@ private struct TerminalList: View {
 }
 
 private struct TerminalOutputEnd: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
+    struct Measurement: Equatable {
+        let output: String
+        let bottom: CGFloat
+    }
 
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+    static let defaultValue: Measurement? = nil
+
+    static func reduce(value: inout Measurement?, nextValue: () -> Measurement?) {
         value = nextValue() ?? value
     }
 }
@@ -332,7 +337,7 @@ private struct TerminalOutputView: View {
     let output: String
     @AppStorage("terminalTextSize") private var textSize = 14
     @AppStorage("followTerminalOutput") private var followOutput = true
-    @ViewState private var positionedOutput = false
+    @ViewState private var measuredOutput: String?
     @ViewState private var atLatestOutput = true
 
     var body: some View {
@@ -348,8 +353,9 @@ private struct TerminalOutputView: View {
                         Color.clear.frame(width: 1, height: 1).id("latest")
                             .background {
                                 GeometryReader { marker in
-                                    Color.clear.preference(key: TerminalOutputEnd.self,
-                                                           value: marker.frame(in: .named("terminal-output")).maxY)
+                                    Color.clear.preference(key: TerminalOutputEnd.self, value: .init(
+                                        output: output, bottom: marker.frame(in: .named("terminal-output")).maxY
+                                    ))
                                 }
                             }
                     }
@@ -360,22 +366,17 @@ private struct TerminalOutputView: View {
                 .background(.black)
                 .foregroundStyle(.white)
                 .coordinateSpace(name: "terminal-output")
-                .onChange(of: output) {
-                    if positionedOutput && followOutput && atLatestOutput {
-                        proxy.scrollTo("latest", anchor: .bottomLeading)
-                    }
-                }
-                .onPreferenceChange(TerminalOutputEnd.self) { bottom in
-                    guard let bottom else { return }
-                    if !positionedOutput {
-                        // The first measured marker is available even when the shell is quiet.
-                        positionedOutput = true
-                        if followOutput {
+                .onPreferenceChange(TerminalOutputEnd.self) { measurement in
+                    guard let measurement else { return }
+                    if measuredOutput != measurement.output {
+                        // Follow only after this snapshot has laid out its bottom marker.
+                        measuredOutput = measurement.output
+                        if followOutput && atLatestOutput {
                             proxy.scrollTo("latest", anchor: .bottomLeading)
                             return
                         }
                     }
-                    atLatestOutput = bottom <= viewport.size.height + 16
+                    atLatestOutput = measurement.bottom <= viewport.size.height + 16
                 }
                 .toolbar {
                     Menu {
