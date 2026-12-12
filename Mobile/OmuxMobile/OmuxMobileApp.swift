@@ -332,7 +332,6 @@ private struct TerminalDetail: View {
     let connection: MobileConnection
     let terminalID: UUID
     let title: String
-    @ViewState private var input = ""
     @AppStorage("terminalTextSize") private var textSize = 14
     @AppStorage("followTerminalOutput") private var followOutput = true
     @ViewState private var atLatestOutput = true
@@ -343,6 +342,13 @@ private struct TerminalDetail: View {
 
     private var canSend: Bool {
         terminal?.isRunning == true && !connection.sending
+    }
+
+    private var input: Binding<String> {
+        Binding(
+            get: { connection.draft(for: terminalID) },
+            set: { connection.updateDraft($0, for: terminalID) }
+        )
     }
 
     var body: some View {
@@ -453,7 +459,7 @@ private struct TerminalDetail: View {
             .disabled(!canSend)
 
             HStack {
-                TextField("Command or reply", text: $input)
+                TextField("Command or reply", text: input)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
@@ -466,7 +472,7 @@ private struct TerminalDetail: View {
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!canSend || input.isEmpty)
+                .disabled(!canSend || input.wrappedValue.isEmpty)
             }
         }
         .padding(12)
@@ -479,12 +485,7 @@ private struct TerminalDetail: View {
     }
 
     private func sendInput() {
-        guard canSend, !input.isEmpty else { return }
-        let submitted = input
-        Task {
-            if await connection.send(Data((submitted + "\r").utf8), to: terminalID), input == submitted {
-                input = ""
-            }
-        }
+        guard canSend else { return }
+        connection.submitDraft(to: terminalID)
     }
 }
