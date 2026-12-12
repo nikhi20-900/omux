@@ -1,0 +1,69 @@
+name: Verify terminal output scrolling
+
+on:
+  push:
+    branches: [verify/37-iphone-terminal-scroll]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: iPhone terminal scroll probe
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build the unchanged iPhone app
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcodebuild -project Mobile/OmuxMobile.xcodeproj -scheme OmuxMobile \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/omux-build" \
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/omux-build.log" 2>&1 || {
+              tail -120 "$RUNNER_TEMP/omux-build.log"
+              exit 1
+            }
+          tail -4 "$RUNNER_TEMP/omux-build.log"
+      - name: Boot iPhone simulator and build the probe
+        run: |
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/simulators.json"
+          device=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); print(next(d["udid"] for runtime, devices in sorted(data["devices"].items(), reverse=True) if "SimRuntime.iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))' "$RUNNER_TEMP/simulators.json")
+          echo "OMUX_TEST_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          python3 - <<'PY'
+          from pathlib import Path
+          app = Path("Mobile/OmuxMobile/OmuxMobileApp.swift")
+          source = app.read_text()
+          start = source.index("@main\nstruct OmuxMobileApp")
+          end = source.index("private struct DevicesView")
+          probe = Path(".github/verification/TerminalOutputProbe.swift").read_text()
+          app.write_text(source[:start] + probe + "\n\n" + source[end:])
+          PY
+          xcodebuild -project Mobile/OmuxMobile.xcodeproj -scheme OmuxMobile \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/omux-build" \
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/omux-probe-build.log" 2>&1 || {
+              tail -120 "$RUNNER_TEMP/omux-probe-build.log"
+              exit 1
+            }
+      - name: Check initial position, follow, and switching terminals
+        run: |
+          xcrun simctl bootstatus "$OMUX_TEST_DEVICE" -b
+          app="$RUNNER_TEMP/omux-build/Build/Products/Debug-iphonesimulator/OmuxMobile.app"
+          xcrun simctl install "$OMUX_TEST_DEVICE" "$app"
+          xcrun simctl launch "$OMUX_TEST_DEVICE" app.omux.mobile
+          container=$(xcrun simctl get_app_container "$OMUX_TEST_DEVICE" app.omux.mobile data)
+          result="$container/Documents/terminal-output-probe.txt"
+          for attempt in {1..60}; do
+            if [[ -f "$result" ]]; then
+              cat "$result"
+              echo
+              test "$(tail -1 "$result")" = PASS
+              exit
+            fi
+            sleep 2
+          done
+          echo "Timed out waiting for the simulator probe."
+          exit 1
