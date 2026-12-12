@@ -17,6 +17,16 @@ Use Android 8.0 or later. If more than one device is connected, run `adb devices
 
 On the Mac, enable **Mobile Access**. In Android, choose **Add Device** and scan the QR code or paste the pairing link. Enter the code displayed on Android in Mobile Access on your Mac. For account discovery, sign in to the same Omnix account on both devices. See [pairing and access away from home](../docs/user-guide.md#pair-a-phone).
 
+## Run JVM unit tests
+
+From the `Android` directory, run:
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+On Windows, use `gradlew.bat :app:testDebugUnitTest`. The updater tests use synthetic release metadata, local byte streams, and fake package information. They need no emulator, live release, or signing keys.
+
 ## Run on an Android emulator
 
 You do not need a phone to try the app. Create a virtual device in Android Studio, install the debug APK on it, and open Omux without pairing anything.
