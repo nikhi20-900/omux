@@ -1,0 +1,23 @@
+name: Verify disposable Mac shell pairing and cleanup
+
+on:
+  push:
+    branches: [verify/167-mac-shell-pairing]
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    name: Focused Mac shell pairing test
+    runs-on: macos-26-intel
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify pairing and cleanup
+        run: |
+          git diff --exit-code fb66c3ccb7a435619496035e7961caabf4e6bdd4 HEAD -- Sources Tests Package.swift Package.resolved
+          swift test --build-system native --filter pairedClientListsAndClosesDisposableShell
