@@ -137,7 +137,9 @@ import Testing
     #expect(workspace.tree.panes.map(\.id) == [left.id])
     #expect(workspace.focusedPaneID == left.id)
     #expect(model.closedTerminals.map(\.id) == [newTerminal.id, rightTerminal.id])
-    try #require(await waitForFocus(leftTerminal), "Closing the last tab in a split should focus the remaining pane.")
+    let remainingFocused = await waitForFocus(leftTerminal)
+    print("FOCUS collapse remaining=\(ObjectIdentifier(leftTerminal.view)) parent=\(String(describing: leftTerminal.view.superview.map(ObjectIdentifier.init))) window=\(leftTerminal.view.window === window) actual=\(String(describing: window.firstResponder))")
+    try #require(remainingFocused, "Closing the last tab in a split should focus the remaining pane.")
     try typeAndSubmit("c", keyCode: 8)
     try #require(await waitForScreen(model.sessions, leftTerminal.id, containing: "OMUX_FOCUS_REPLY=c"))
 }

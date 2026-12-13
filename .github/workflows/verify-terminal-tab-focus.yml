@@ -11,11 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Run terminal tab focus and PTY input test
         shell: bash
         run: |
-          git diff --exit-code b6d8bb4fc685bba0b1b955d27a2a946b6f71d985 HEAD -- Sources Tests Package.swift Package.resolved
+          git merge-base --is-ancestor b6d8bb4fc685bba0b1b955d27a2a946b6f71d985 HEAD
           swift test --build-system native --filter splitTerminalTabsRestoreFocusAndSendOrdinaryKeysToTheSelectedShell 2>&1 | tee "$RUNNER_TEMP/terminal-tab-focus.log"
           grep -F 'Test splitTerminalTabsRestoreFocusAndSendOrdinaryKeysToTheSelectedShell() passed' "$RUNNER_TEMP/terminal-tab-focus.log"

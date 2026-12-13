@@ -270,12 +270,14 @@ struct NativeSurface: NSViewRepresentable {
     }
 
     func updateNSView(_ host: Host, context: Context) {
+        print("FOCUS update host=\(ObjectIdentifier(host)) terminal=\(ObjectIdentifier(view)) request=\(String(describing: focus)) currentParent=\(String(describing: view.superview.map(ObjectIdentifier.init))) hostWindow=\(host.window != nil)")
         if host.content !== view || view.superview !== host { host.install(view) }
         if let terminal = view as? ShellView { terminal.onFocus = onFocus }
         host.requestFocus(focus)
     }
 
     static func dismantleNSView(_ host: Host, coordinator: ()) {
+        print("FOCUS dismantle host=\(ObjectIdentifier(host)) content=\(String(describing: host.content.map(ObjectIdentifier.init)))")
         if let content = host.content, content.superview === host {
             content.removeFromSuperview()
         }
@@ -302,6 +304,7 @@ struct NativeSurface: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            print("FOCUS attach host=\(ObjectIdentifier(self)) window=\(window != nil)")
             // SwiftUI can request focus before a new terminal is attached to its window.
             focusContentWhenAttached()
         }
@@ -312,7 +315,8 @@ struct NativeSurface: NSViewRepresentable {
                 guard let self, let view, let window, focusRequest == request,
                       view.superview === self, self.window === window,
                       window.firstResponder !== view else { return }
-                window.makeFirstResponder(view)
+                let focused = window.makeFirstResponder(view)
+                print("FOCUS request host=\(ObjectIdentifier(self)) terminal=\(ObjectIdentifier(view)) generation=\(request) result=\(focused) actual=\(String(describing: window.firstResponder.map(ObjectIdentifier.init)))")
             }
         }
 
