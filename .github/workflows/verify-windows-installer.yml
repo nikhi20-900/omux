@@ -1,0 +1,55 @@
+name: Verify Windows installer setup
+on:
+  push:
+    branches: [verify/172-windows-fresh]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify fresh setup and uninstall with a minimal payload
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $nsis)) {
+            choco install nsis --version=3.11 --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $fixture = Join-Path $env:RUNNER_TEMP ('Omux setup fixture ' + [guid]::NewGuid())
+          $target = Join-Path $fixture 'Installed preview'
+          $payload = Join-Path $fixture 'Payload'
+          $manifest = Join-Path $fixture 'fixture.nsh'
+          $setup = Join-Path $fixture 'setup.exe'
+          $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Omux'
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Omux.lnk'
+          if ((Test-Path $registration) -or (Test-Path $shortcut)) { throw 'The account is not clean.' }
+          try {
+            New-Item -ItemType Directory -Path (Join-Path $payload 'resources/app') | Out-Null
+            Set-Content -LiteralPath (Join-Path $payload 'Omux.exe') -Value 'setup fixture'
+            Set-Content -LiteralPath (Join-Path $payload 'resources/app/package.json') -Value '{"version":"0.0.0-preview.0"}'
+            @'
+          !macro RemoveOmuxPayload ROOT
+            Delete "${ROOT}\Omux.exe"
+            Delete "${ROOT}\resources\app\package.json"
+            RMDir "${ROOT}\resources\app"
+            RMDir "${ROOT}\resources"
+          !macroend
+          '@ | Set-Content -LiteralPath $manifest
+            & $nsis "/DPAYLOAD_FILES=$payload\*" "/DMANIFEST=$manifest" "/DOUTPUT=$setup" '/DVERSION=0.0.0-preview.0' Windows/installer/omux.nsi
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $process = Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -PassThru -Wait
+            Write-Host "Fresh installer exit: $($process.ExitCode)"
+            if ($process.ExitCode) { exit $process.ExitCode }
+            if ((Get-ItemProperty $registration).InstallLocation -ne $target) { throw 'Setup registered the wrong path.' }
+            if (-not (Test-Path $shortcut)) { throw 'Setup did not create the shortcut.' }
+          } finally {
+            $uninstaller = Join-Path $target 'Uninstall Omux.exe'
+            if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }
+            if (Test-Path $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+          }
+          if ((Test-Path $registration) -or (Test-Path $shortcut)) { throw 'Uninstall left registration behind.' }
