@@ -1,0 +1,21 @@
+name: Verify workspace keyboard navigation
+on:
+  push:
+    branches: [verify/174-workspace-keyboard]
+permissions:
+  contents: read
+jobs:
+  workspace-keyboard:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run the native keyboard test
+        shell: bash
+        run: |
+          git diff --exit-code aab6c38440dd2172541c875d64c01120e47cbd96 HEAD -- Sources Tests Package.swift Package.resolved
+          swift test --build-system native --filter commandPaletteOpensWorkspaceSearchAndKeyboardReturnsToTheWorkspace 2>&1 | tee "$RUNNER_TEMP/workspace-keyboard.log"
+          grep -F 'Test commandPaletteOpensWorkspaceSearchAndKeyboardReturnsToTheWorkspace() passed' "$RUNNER_TEMP/workspace-keyboard.log"
