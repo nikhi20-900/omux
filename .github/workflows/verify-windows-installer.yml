@@ -20,7 +20,7 @@ jobs:
             choco install nsis --version=3.11 --yes --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          $fixture = Join-Path $env:RUNNER_TEMP ('Omux setup fixture ' + [guid]::NewGuid())
+          $fixture = Join-Path $env:RUNNER_TEMP ('Omux setup fixture ' + [char]233 + ' ' + [guid]::NewGuid())
           $target = Join-Path $fixture 'Installed preview'
           $payload = Join-Path $fixture 'Payload'
           $manifest = Join-Path $fixture 'fixture.nsh'
