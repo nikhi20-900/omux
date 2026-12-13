@@ -20,8 +20,7 @@ final class AndroidPairingProbe {
     private static void verify(Path state, String phase) throws Exception {
         Files.createFile(state.resolve("start-" + phase));
         Path link = state.resolve("link-" + phase);
-        long end = System.nanoTime() + Duration.ofSeconds(25).toNanos();
-        while (!Files.isRegularFile(link) && System.nanoTime() < end) Thread.sleep(100);
+        awaitFixture(link);
         Pairing pairing = Pairing.parse(Files.readString(link).trim());
         if (phase.equals("alternate")) {
             Pairing unreachable = new Pairing("127.0.0.2", pairing.port(), pairing.key(), true);
@@ -49,8 +48,15 @@ final class AndroidPairingProbe {
             if (list.size() != 1 || !list.get(0).title().equals(FIXTURE_TITLE) || !list.get(0).running()) {
                 throw new AssertionError("Mac fixture terminal missing from the list.");
             }
+            awaitFixture(state.resolve("authenticated-" + phase));
             Files.createFile(state.resolve("done-" + phase));
             System.out.println("PASS " + phase + " authenticated and returned the running fixture terminal.");
         }
+    }
+
+    private static void awaitFixture(Path file) throws Exception {
+        long end = System.nanoTime() + Duration.ofSeconds(25).toNanos();
+        while (!Files.isRegularFile(file) && System.nanoTime() < end) Thread.sleep(100);
+        if (!Files.isRegularFile(file)) throw new AssertionError("Fixture did not reach " + file.getFileName());
     }
 }

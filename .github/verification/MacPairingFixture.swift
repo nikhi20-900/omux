@@ -31,6 +31,7 @@ struct MacPairingFixture {
             try await wait("authenticate \(scenario)") {
                 host.clientCount == 1 && host.devices.count == 1 ? true : nil
             }
+            try "".write(to: directory.appending(path: "authenticated-\(scenario)"), atomically: true, encoding: .utf8)
             print("Mac host confirmed one authenticated client for \(scenario).")
             try await wait("check \(scenario) terminal list") {
                 FileManager.default.fileExists(atPath: directory.appending(path: "done-\(scenario)").path) ? true : nil

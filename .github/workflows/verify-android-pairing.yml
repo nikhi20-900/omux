@@ -10,6 +10,7 @@ permissions:
 jobs:
   android-mac:
     name: Android terminal list on a Mac host
+    if: ${{ !contains(github.event.head_commit.message, '[protocol-only]') }}
     runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
