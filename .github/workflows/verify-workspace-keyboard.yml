@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - name: Build the native tests
         run: |
-          git diff --exit-code 96146f383be74fb58a963474bd5cc1d5ce89e812 HEAD -- Sources Tests Package.swift Package.resolved
+          git diff --exit-code 2a340edf4c619294a40e79be472b5673478b1dc7 HEAD -- Sources Tests Package.swift Package.resolved
           swift build --build-system native --build-tests
       - name: Test sidebar search result ordering
         shell: bash
