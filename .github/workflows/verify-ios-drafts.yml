@@ -16,20 +16,11 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Select and start an iPhone simulator
-        timeout-minutes: 4
-        run: |
-          git diff --exit-code c164655d01727d36ab4f1c95943eb05ebd515cae HEAD -- Mobile Sources Tests
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-version
-          xcrun simctl list devices available --json > "$RUNNER_TEMP/draft-simulators.json"
-          device=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); print(next(d["udid"] for runtime, devices in sorted(data["devices"].items(), reverse=True) if "SimRuntime.iOS-" in runtime for d in devices if d["name"] == "iPhone 17 Pro"))' "$RUNNER_TEMP/draft-simulators.json")
-          echo "OMUX_DRAFT_DEVICE=$device" >> "$GITHUB_ENV"
-          xcrun simctl boot "$device"
+          fetch-depth: 3
       - name: Build the Mac fixture and iPhone app with the simulator test entry point
         timeout-minutes: 11
         run: |
+          git diff --exit-code c164655d01727d36ab4f1c95943eb05ebd515cae HEAD -- Mobile Sources Tests
           pkg="$RUNNER_TEMP/omux-draft-mac"
           mkdir -p "$pkg/Sources/MacDraftFixture"
           cp .github/verification/FixturePackage.swift "$pkg/Package.swift"
@@ -52,38 +43,15 @@ jobs:
               exit 1
             }
           tail -4 "$RUNNER_TEMP/omux-draft-build.log"
-      - name: Test switching, failed and pending sends, and disconnect on iPhone
-        timeout-minutes: 10
+      - name: Select and start an iPhone simulator
+        timeout-minutes: 4
         run: |
-          xcrun simctl bootstatus "$OMUX_DRAFT_DEVICE" -b
-          app="$RUNNER_TEMP/omux-draft-build/Build/Products/Debug-iphonesimulator/OmuxMobile.app"
-          xcrun simctl install "$OMUX_DRAFT_DEVICE" "$app"
-          container=$(xcrun simctl get_app_container "$OMUX_DRAFT_DEVICE" app.omux.mobile data)
-          documents="$container/Documents"
-          mkdir -p "$documents"
-          "$RUNNER_TEMP/omux-draft-mac/.build/debug/MacDraftFixture" "$documents" > "$RUNNER_TEMP/omux-draft-host.log" 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -f "$documents/draft-code" "$documents/draft-invitation"' EXIT
-          for attempt in {1..40}; do
-            if [[ -f "$documents/draft-invitation" ]]; then break; fi
-            sleep 1
-          done
-          if [[ ! -f "$documents/draft-invitation" ]]; then
-            tail -30 "$RUNNER_TEMP/omux-draft-host.log"
-            exit 1
-          fi
-          xcrun simctl launch "$OMUX_DRAFT_DEVICE" app.omux.mobile
-          for attempt in {1..105}; do
-            if [[ -f "$documents/draft-result" ]]; then
-              if [[ -f "$documents/draft-progress" ]]; then cat "$documents/draft-progress"; fi
-              cat "$documents/draft-result"
-              echo
-              test "$(cat "$documents/draft-result")" = PASS
-              exit
-            fi
-            sleep 2
-          done
-          tail -20 "$RUNNER_TEMP/omux-draft-host.log"
-          if [[ -f "$documents/draft-progress" ]]; then cat "$documents/draft-progress"; fi
-          echo "Timed out waiting for the iPhone draft test."
-          exit 1
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/draft-simulators.json"
+          device=$(python3 -c 'import json, sys; data = json.load(open(sys.argv[1])); print(next(d["udid"] for runtime, devices in sorted(data["devices"].items(), reverse=True) if "SimRuntime.iOS-" in runtime for d in devices if d["name"] == "iPhone 17 Pro"))' "$RUNNER_TEMP/draft-simulators.json")
+          echo "OMUX_DRAFT_DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - name: Test switching, failed and pending sends, and disconnect on iPhone
+        timeout-minutes: 12
+        run: bash .github/verification/run-draft-probe.sh
