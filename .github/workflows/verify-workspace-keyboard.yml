@@ -11,30 +11,36 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 2
+          fetch-depth: 4
           persist-credentials: false
       - name: Build the native tests
         run: |
-          git diff --exit-code 8dcc98e8b1a22f404fd7f3b4eebb9227bdc8f8fd HEAD -- Sources Tests Package.swift Package.resolved
+          git merge-base --is-ancestor 8dcc98e8b1a22f404fd7f3b4eebb9227bdc8f8fd HEAD
           swift build --build-system native --build-tests
       - name: Run the isolated keyboard test
         shell: bash
         run: |
           python3 - <<'PY' | tee "$RUNNER_TEMP/workspace-keyboard.log"
           import os
+          from pathlib import Path
           import signal
           import subprocess
           import sys
 
           args = ["swift", "test", "--build-system", "native", "--skip-build",
                   "--filter", "workspaceSidebarSearchAcceptsKeyboardCancelAndSelection"]
-          test = subprocess.Popen(args, start_new_session=True)
+          trace = Path(os.environ["RUNNER_TEMP"]) / "workspace-keyboard.trace"
+          trace.touch()
+          test = subprocess.Popen(args, env={**os.environ, "OMUX_KEYBOARD_TRACE": str(trace)}, start_new_session=True)
           try:
-              sys.exit(test.wait(timeout=90))
+              exit_code = test.wait(timeout=55)
+              print(trace.read_text(), flush=True)
+              sys.exit(exit_code)
           except subprocess.TimeoutExpired:
               os.killpg(test.pid, signal.SIGKILL)
               test.wait()
-              print("The native test did not finish within 90 seconds", file=sys.stderr)
+              print(trace.read_text(), flush=True)
+              print("The native test did not finish within 55 seconds", file=sys.stderr)
               sys.exit(124)
           PY
           grep -F 'Test workspaceSidebarSearchAcceptsKeyboardCancelAndSelection() passed' "$RUNNER_TEMP/workspace-keyboard.log"

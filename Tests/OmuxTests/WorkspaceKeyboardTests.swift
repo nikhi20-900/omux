@@ -5,7 +5,16 @@ import Testing
 
 @MainActor
 @Test func workspaceSidebarSearchAcceptsKeyboardCancelAndSelection() async throws {
+    func checkpoint(_ message: String) {
+        guard let path = ProcessInfo.processInfo.environment["OMUX_KEYBOARD_TRACE"],
+              let stream = FileHandle(forWritingAtPath: path) else { return }
+        stream.seekToEndOfFile()
+        stream.write(Data((message + "\n").utf8))
+        try? stream.close()
+    }
+    checkpoint("start")
     _ = NSApplication.shared
+    checkpoint("after shared application")
     let folder = FileManager.default.temporaryDirectory.appending(path: "omux-sidebar-\(UUID().uuidString)")
     let destination = folder.appending(path: "Keyboard Notes")
     try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -26,14 +35,18 @@ import Testing
     defer { matchingTerminal.close() }
     model.select(original)
     model.windowsVisible = false
+    checkpoint("after model setup")
 
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    checkpoint("after window creation")
     let root = NSHostingView(rootView: WorkspaceView(model: model, windows: windows, windowID: id,
                                                     updates: DesktopUpdates()).defaultAppStorage(preferences))
+    checkpoint("after hosting view creation")
     window.contentView = root
-    defer { window.close() }
+    checkpoint("after attaching root")
+    defer { checkpoint("before closing window"); window.close(); checkpoint("after closing window") }
 
     func waitForKeyboardState(_ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(8)
@@ -60,12 +73,17 @@ import Testing
     }
 
     try #require(try await waitForKeyboardState { window.firstResponder === originalTerminal.view })
+    checkpoint("before opening filter")
     model.showSidebarSearch()
+    checkpoint("after opening filter request")
     try #require(try await waitForKeyboardState { model.windowsVisible && fieldEditor() != nil },
                  "Opening workspace search should reveal the sidebar and focus its filter.")
     let filter = try #require(fieldEditor())
+    checkpoint("filter is focused")
     filter.insertText("no workspace matches this", replacementRange: filter.selectedRange())
+    checkpoint("before escape")
     try press("\u{1b}", keyCode: 53)
+    checkpoint("after escape")
     try #require(try await waitForKeyboardState { window.firstResponder === originalTerminal.view },
                  "Escape should close the filter and return focus to the active terminal.")
     #expect(model.active.id == original.id)
@@ -73,13 +91,16 @@ import Testing
     model.showSidebarSearch()
     try #require(try await waitForKeyboardState { fieldEditor() != nil })
     let reopened = try #require(fieldEditor())
+    checkpoint("reopened field focused")
     #expect(reopened.string.isEmpty)
     reopened.insertText("Keyboard Notes", replacementRange: reopened.selectedRange())
     await withCheckedContinuation { continuation in
         DispatchQueue.main.async { continuation.resume() }
     }
     root.layoutSubtreeIfNeeded()
+    checkpoint("before return")
     try press("\r", keyCode: 36)
+    checkpoint("after return")
     try #require(try await waitForKeyboardState { window.firstResponder === matchingTerminal.view },
                  "Return should select the matching workspace and focus its terminal.")
     #expect(model.active.id == matching.id)
