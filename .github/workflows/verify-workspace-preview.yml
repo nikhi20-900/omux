@@ -16,6 +16,6 @@ jobs:
       - name: Verify PR source and run the focused test
         shell: bash
         run: |
-          git diff --exit-code 2425c2fecce89f8948a346a751f8a98cd1ba9a26 HEAD -- Sources Tests Package.swift Package.resolved
+          git diff --exit-code 086b306e331fb611ed62cd8f9c0caee348f6c42d HEAD -- Sources Tests Package.swift Package.resolved
           swift test --build-system native --filter workspacePreviewRecoversAndShowsSavedGitChanges 2>&1 | tee "$RUNNER_TEMP/workspace-preview.log"
           grep -F 'Test workspacePreviewRecoversAndShowsSavedGitChanges() passed' "$RUNNER_TEMP/workspace-preview.log"
