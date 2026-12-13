@@ -16,16 +16,29 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: '17'
       - name: Build the PR Android app and Mac fixture
         run: |
-          git rev-parse HEAD^
+          git diff --exit-code 646ba1b621bb19fe3d5c2c61a48192cedd0f81cd HEAD -- Android Sources/OmuxSessions
           sw_vers
           xcodebuild -version
-          (cd Android && ./gradlew :app:assembleDebug)
+          (
+            cd Android
+            log="$RUNNER_TEMP/omux-gradle.log"
+            if ./gradlew :app:assembleDebug > "$log" 2>&1; then
+              tail -5 "$log"
+            elif grep -Eq 'https://repo[.]maven[.]apache[.]org/.*Received status code 429' "$log"; then
+              sleep 60
+              ./gradlew :app:assembleDebug
+            else
+              cat "$log"
+              exit 1
+            fi
+          )
           package="$RUNNER_TEMP/mac-pairing-package"
           mkdir -p "$package/Sources/MacPairingFixture"
           cp .github/verification/FixturePackage.swift "$package/Package.swift"

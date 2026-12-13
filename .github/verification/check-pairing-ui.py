@@ -52,7 +52,7 @@ def enter_link(link):
     field = wait("an editable pairing link", lambda: next(
         (n for n in screen() if n.get("class") == "android.widget.EditText" and n.get("enabled") == "true"), None))
     tap(field)
-    shell("input keyevent 123 " + "67 " * len(field.get("text", "")))
+    shell("input keyevent 123 " + "67 " * 160)
     shell("input text " + shlex.quote(link))
     keyboard = shell("dumpsys input_method | grep 'mInputShown=' || true")
     if "mInputShown=true" in keyboard:
