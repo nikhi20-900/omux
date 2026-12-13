@@ -60,7 +60,7 @@ private struct DraftSimulatorProbe: View {
         try await type("draft for A", into: first.id)
         try await open(second)
         try await wait("second terminal scrolls to its latest quiet output") { atLatest(minimumHeight: 3_800) }
-        try await wait("new composer is empty on the second terminal") { composer()?.text == "" }
+        try await wait("new composer is empty on the second terminal") { composer().map { ($0.text ?? "").isEmpty } == true }
         try await type("draft for B", into: second.id)
         try await open(first)
         try await wait("restore the first terminal's visible draft") { composer()?.text == "draft for A" }
@@ -81,7 +81,7 @@ private struct DraftSimulatorProbe: View {
         connection.updateDraft("accepted retry", for: first.id)
         connection.submitDraft(to: first.id)
         try await wait("clear only the acknowledged retry") {
-            exists("accepted-retry") && !connection.sending && composer()?.text == ""
+            exists("accepted-retry") && !connection.sending && composer().map { ($0.text ?? "").isEmpty } == true
                 && connection.draft(for: second.id) == "draft for B"
         }
         record("PASS an acknowledged retry clears only that terminal's submitted draft.")
@@ -105,9 +105,9 @@ private struct DraftSimulatorProbe: View {
         connection.connect()
         try await wait("reconnect to the same Mac") { connection.state == .connected && connection.terminals.count == 2 }
         try await open(first)
-        try await wait("show an empty first composer after reconnecting") { composer()?.text == "" }
+        try await wait("show an empty first composer after reconnecting") { composer().map { ($0.text ?? "").isEmpty } == true }
         try await open(second)
-        try await wait("show an empty second composer after reconnecting") { composer()?.text == "" }
+        try await wait("show an empty second composer after reconnecting") { composer().map { ($0.text ?? "").isEmpty } == true }
         guard !exists("unexpected-input") else { throw failure("avoid writing rejected input to the terminal") }
         record("PASS disconnect clears both drafts and reconnecting shows empty composers.")
     }
@@ -126,6 +126,7 @@ private struct DraftSimulatorProbe: View {
     private func type(_ text: String, into terminalID: UUID) async throws {
         guard let field = composer(), field.becomeFirstResponder() else { throw failure("focus the composer") }
         field.insertText(text)
+        field.sendActions(for: .editingChanged)
         field.resignFirstResponder()
         try await wait("bind an edit in the composer") { connection.draft(for: terminalID) == text && composer()?.text == text }
     }

@@ -2,17 +2,6 @@
 set -euo pipefail
 app="$RUNNER_TEMP/omux-draft-build/Build/Products/Debug-iphonesimulator/OmuxMobile.app"
 bundle=app.omux.mobile
-entitlements="$RUNNER_TEMP/omux-draft-entitlements.plist"
-python3 - "$entitlements" <<'PY'
-import plistlib, sys
-with open(sys.argv[1], "wb") as f:
-    plistlib.dump({
-        "application-identifier": "OMUXPROBE1.app.omux.mobile",
-        "com.apple.developer.team-identifier": "OMUXPROBE1",
-        "keychain-access-groups": ["OMUXPROBE1.app.omux.mobile"]
-    }, f)
-PY
-codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements "$entitlements" "$app"
 xcrun simctl bootstatus "$OMUX_DRAFT_DEVICE" -b
 
 run_probe() (
@@ -48,30 +37,4 @@ run_probe() (
   echo "Timed out waiting for the iPhone draft test."
   return 1
 )
-
-if run_probe > "$RUNNER_TEMP/omux-draft-result.log" 2>&1; then
-  cat "$RUNNER_TEMP/omux-draft-result.log"
-  exit 0
-fi
-cat "$RUNNER_TEMP/omux-draft-result.log"
-if ! grep -Fq "Unlock this phone to use its Omux pairing key." "$RUNNER_TEMP/omux-draft-result.log"; then
-  exit 1
-fi
-
-echo "Simulator Keychain unavailable. Retrying with a test-only in-memory device key and the real Mac transport."
-xcrun simctl uninstall "$OMUX_DRAFT_DEVICE" "$bundle"
-python3 - <<'PY'
-from pathlib import Path
-path = Path("Sources/OmuxSessions/RemoteTerminalClient.swift")
-source = path.read_text()
-start = source.index("        #if os(iOS)", source.index("    private func signingKey()"))
-end = source.index("        #endif", start) + len("        #endif")
-path.write_text(source[:start] + "        let key = P256.Signing.PrivateKey()" + source[end:])
-PY
-xcodebuild -project Mobile/OmuxMobile.xcodeproj -scheme OmuxMobile \
-  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/omux-draft-build" \
-  CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/omux-draft-rebuild.log" 2>&1 || {
-    rg -n -C 6 'error:|BUILD FAILED' "$RUNNER_TEMP/omux-draft-rebuild.log" || tail -100 "$RUNNER_TEMP/omux-draft-rebuild.log"
-    exit 1
-  }
 run_probe
