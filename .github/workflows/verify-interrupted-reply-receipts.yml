@@ -1,0 +1,22 @@
+name: Verify interrupted reply receipts
+on:
+  push:
+    branches: [verify/96-reply-receipts-after-disconnect]
+permissions:
+  contents: read
+jobs:
+  reply-receipts:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate sources
+        run: git diff --exit-code 43c481f7f43419e5276f6f323bed57105e9464b6 HEAD -- . ':!.github/workflows/verify-interrupted-reply-receipts.yml'
+      - name: Run Mac terminal connection tests
+        shell: bash
+        run: |
+          swift test --build-system native --filter MacTerminalConnectionTests 2>&1 | tee "$RUNNER_TEMP/mac-terminal-connection.log"
+          grep -F 'Test interruptedReplyReceiptMatchesShellWrites(_:) with 2 test cases passed' "$RUNNER_TEMP/mac-terminal-connection.log"
