@@ -15,32 +15,26 @@ jobs:
           persist-credentials: false
       - name: Build the native tests
         run: |
-          git merge-base --is-ancestor 8dcc98e8b1a22f404fd7f3b4eebb9227bdc8f8fd HEAD
+          git diff --exit-code 96146f383be74fb58a963474bd5cc1d5ce89e812 HEAD -- Sources Tests Package.swift Package.resolved
           swift build --build-system native --build-tests
-      - name: Run the isolated keyboard test
+      - name: Test sidebar search result ordering
         shell: bash
         run: |
           python3 - <<'PY' | tee "$RUNNER_TEMP/workspace-keyboard.log"
           import os
-          from pathlib import Path
           import signal
           import subprocess
           import sys
 
           args = ["swift", "test", "--build-system", "native", "--skip-build",
-                  "--filter", "workspaceSidebarSearchAcceptsKeyboardCancelAndSelection"]
-          trace = Path(os.environ["RUNNER_TEMP"]) / "workspace-keyboard.trace"
-          trace.touch()
-          test = subprocess.Popen(args, env={**os.environ, "OMUX_KEYBOARD_TRACE": str(trace)}, start_new_session=True)
+                  "--filter", "workspaceSidebarSearchSubmitsTheFirstDisplayedMatch"]
+          test = subprocess.Popen(args, start_new_session=True)
           try:
-              exit_code = test.wait(timeout=55)
-              print(trace.read_text(), flush=True)
-              sys.exit(exit_code)
+              sys.exit(test.wait(timeout=90))
           except subprocess.TimeoutExpired:
               os.killpg(test.pid, signal.SIGKILL)
               test.wait()
-              print(trace.read_text(), flush=True)
-              print("The native test did not finish within 55 seconds", file=sys.stderr)
+              print("The native test did not finish within 90 seconds", file=sys.stderr)
               sys.exit(124)
           PY
-          grep -F 'Test workspaceSidebarSearchAcceptsKeyboardCancelAndSelection() passed' "$RUNNER_TEMP/workspace-keyboard.log"
+          grep -F 'Test workspaceSidebarSearchSubmitsTheFirstDisplayedMatch() passed' "$RUNNER_TEMP/workspace-keyboard.log"
