@@ -1,0 +1,91 @@
+name: Verify Android to Mac pairing
+
+on:
+  push:
+    branches: [verify/160-android-mac-pairing]
+
+permissions:
+  contents: read
+
+jobs:
+  android-mac:
+    name: Android terminal list on a Mac host
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the PR Android app and Mac fixture
+        run: |
+          git rev-parse HEAD^
+          sw_vers
+          xcodebuild -version
+          (cd Android && ./gradlew :app:assembleDebug)
+          package="$RUNNER_TEMP/mac-pairing-package"
+          mkdir -p "$package/Sources/MacPairingFixture"
+          cp .github/verification/FixturePackage.swift "$package/Package.swift"
+          cp .github/verification/MacPairingFixture.swift "$package/Sources/MacPairingFixture/"
+          cp -R Sources/OmuxSessions "$package/Sources/"
+          swift build --package-path "$package" --build-system native --product MacPairingFixture
+          echo "OMUX_MAC_FIXTURE=$package/.build/debug/MacPairingFixture" >> "$GITHUB_ENV"
+      - name: Install and start the Android emulator
+        timeout-minutes: 22
+        run: |
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -print -quit)
+          avdmanager="$(dirname "$sdkmanager")/avdmanager"
+          image="system-images;android-34;google_apis;x86_64"
+          "$sdkmanager" "$image" </dev/null
+          echo no | "$avdmanager" create avd --name omux-pairing --package "$image" --force
+          emulator="$ANDROID_HOME/emulator/emulator"
+          acceleration=auto
+          if ! "$emulator" -accel-check | grep -qx '0'; then
+            export ANDROID_I_WANT_MY_TCG=yes
+            acceleration=off
+          fi
+          nohup "$emulator" @omux-pairing -accel "$acceleration" -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -memory 2304 > "$RUNNER_TEMP/omux-emulator.log" 2>&1 </dev/null &
+          for attempt in {1..120}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+              adb shell input keyevent 82
+              adb shell input keyevent 3
+              adb shell getprop ro.build.version.release
+              exit 0
+            fi
+            sleep 5
+          done
+          tail -80 "$RUNNER_TEMP/omux-emulator.log"
+          exit 1
+      - name: Verify direct pairing and a replacement address in Android
+        timeout-minutes: 8
+        run: |
+          adb install -r Android/app/build/outputs/apk/debug/app-debug.apk
+          state=$(mktemp -d "$RUNNER_TEMP/omux-pairing.XXXXXX")
+          "$OMUX_MAC_FIXTURE" "$state" > "$RUNNER_TEMP/omux-mac-fixture.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$state"; adb shell rm -f /sdcard/omux-ui.xml || true' EXIT
+          if ! python3 .github/verification/check-pairing-ui.py "$state"; then
+            tail -35 "$RUNNER_TEMP/omux-mac-fixture.log"
+            exit 1
+          fi
+          wait "$pid"
+          grep -F "Mac host confirmed one authenticated client" "$RUNNER_TEMP/omux-mac-fixture.log"
+
+  protocol:
+    name: Android client protocol on a Mac host
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise live Mac pairing with the Android client protocol
+        run: bash .github/verification/probe-android-client.sh
