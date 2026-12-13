@@ -1,0 +1,20 @@
+name: Verify workspace preview
+on:
+  push:
+    branches: [verify/170-workspace-preview]
+permissions:
+  contents: read
+jobs:
+  workspace-preview:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify PR source and run the focused test
+        run: |
+          git diff --exit-code 8e22cdb61bd6119e5b2e4c3496437111dd8e5239 HEAD -- Sources Tests Package.swift Package.resolved
+          swift test --build-system native --filter workspacePreviewRecoversAndShowsSavedGitChanges 2>&1 | tee "$RUNNER_TEMP/workspace-preview.log"
+          grep -F 'Test workspacePreviewRecoversAndShowsSavedGitChanges() passed' "$RUNNER_TEMP/workspace-preview.log"
