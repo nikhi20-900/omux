@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Verify fresh setup and uninstall with a minimal payload
+      - name: Verify fresh setup, upgrade, rollback, and uninstall with a minimal payload
         shell: pwsh
         run: |
           $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
@@ -47,6 +47,33 @@ jobs:
             if ($process.ExitCode) { exit $process.ExitCode }
             if ((Get-ItemProperty $registration).InstallLocation -ne $target) { throw 'Setup registered the wrong path.' }
             if (-not (Test-Path $shortcut)) { throw 'Setup did not create the shortcut.' }
+            $workspace = Join-Path $fixture 'workspace-v1.json'
+            Set-Content -LiteralPath $workspace -Value '{"fixture":"workspace"}'
+            $workspaceHash = (Get-FileHash -LiteralPath $workspace).Hash
+            $candidate = Join-Path $fixture 'candidate.exe'
+            Set-Content -LiteralPath (Join-Path $payload 'Omux.exe') -Value 'replacement fixture'
+            & $nsis "/DPAYLOAD_FILES=$payload\*" "/DMANIFEST=$manifest" "/DOUTPUT=$candidate" '/DVERSION=0.0.0-preview.1' Windows/installer/omux.nsi
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $upgrade = Start-Process -FilePath $candidate -ArgumentList '/S' -PassThru -Wait
+            Write-Host "Registered-path upgrade exit: $($upgrade.ExitCode)"
+            if ($upgrade.ExitCode) { exit $upgrade.ExitCode }
+            $updated = Get-ItemProperty -LiteralPath $registration
+            if ($updated.InstallLocation -ne $target -or $updated.DisplayVersion -ne '0.0.0-preview.1') { throw 'Setup did not replace the registered app.' }
+            $exe = Join-Path $target 'Omux.exe'
+            if ((Get-Content -LiteralPath $exe) -ne 'replacement fixture') { throw 'Setup did not activate the new payload.' }
+            $hash = (Get-FileHash -LiteralPath $exe).Hash
+            $faulty = Join-Path $fixture 'faulty.exe'
+            Set-Content -LiteralPath (Join-Path $payload 'Omux.exe') -Value 'faulty fixture'
+            & $nsis "/DPAYLOAD_FILES=$payload\*" "/DMANIFEST=$manifest" "/DOUTPUT=$faulty" '/DVERSION=0.0.0-preview.2' '/DOMUX_TEST_FAIL_ACTIVATION' Windows/installer/omux.nsi
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $rollback = Start-Process -FilePath $faulty -ArgumentList '/S' -PassThru -Wait
+            Write-Host "Injected activation failure exit: $($rollback.ExitCode)"
+            if ($rollback.ExitCode -ne 3) { throw 'Setup did not reach the activation fault.' }
+            if ((Get-ItemProperty -LiteralPath $registration).DisplayVersion -ne '0.0.0-preview.1' -or
+                (Get-FileHash -LiteralPath $exe).Hash -ne $hash -or
+                (Get-FileHash -LiteralPath $workspace).Hash -ne $workspaceHash) {
+              throw 'Rollback did not preserve the registration, installed app, or workspace.'
+            }
           } finally {
             $uninstaller = Join-Path $target 'Uninstall Omux.exe'
             if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }
