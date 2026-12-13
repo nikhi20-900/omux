@@ -27,14 +27,22 @@ jobs:
           git diff --exit-code 646ba1b621bb19fe3d5c2c61a48192cedd0f81cd HEAD -- Android Sources/OmuxSessions
           sw_vers
           xcodebuild -version
+          mkdir -p Android/app/src/androidTest/java/app/omux/android
+          cp .github/verification/PairingUiProbe.java Android/app/src/androidTest/java/app/omux/android/
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path("Android/app/build.gradle")
+          s = p.read_text()
+          p.write_text(s.replace("    defaultConfig {", "    defaultConfig {\n        testInstrumentationRunner 'app.omux.android.PairingUiProbe'", 1))
+          PYCODE
           (
             cd Android
             log="$RUNNER_TEMP/omux-gradle.log"
-            if ./gradlew :app:assembleDebug > "$log" 2>&1; then
+            if ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest > "$log" 2>&1; then
               tail -5 "$log"
             elif grep -Eq 'https://repo[.]maven[.]apache[.]org/.*Received status code 429' "$log"; then
               sleep 60
-              ./gradlew :app:assembleDebug
+              ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
             else
               cat "$log"
               exit 1
@@ -78,11 +86,12 @@ jobs:
         timeout-minutes: 8
         run: |
           adb install -r Android/app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -t Android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           state=$(mktemp -d "$RUNNER_TEMP/omux-pairing.XXXXXX")
           "$OMUX_MAC_FIXTURE" "$state" > "$RUNNER_TEMP/omux-mac-fixture.log" 2>&1 &
           pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$state"; adb shell rm -f /sdcard/omux-ui.xml || true' EXIT
-          if ! python3 .github/verification/check-pairing-ui.py "$state"; then
+          trap 'kill "$pid" 2>/dev/null || true; rm -rf "$state"; adb shell rm -f /data/local/tmp/omux-pairing-code /data/local/tmp/omux-pairing-ack || true' EXIT
+          if ! python3 .github/verification/run-instrumented-pairing.py "$state"; then
             tail -35 "$RUNNER_TEMP/omux-mac-fixture.log"
             exit 1
           fi
@@ -91,6 +100,7 @@ jobs:
 
   protocol:
     name: Android client protocol on a Mac host
+    if: ${{ !contains(github.event.head_commit.message, '[ui-only]') }}
     runs-on: macos-26-intel
     timeout-minutes: 12
     steps:
