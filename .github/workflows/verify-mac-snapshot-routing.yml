@@ -1,0 +1,23 @@
+name: Verify Mac snapshot routing
+
+on:
+  push:
+    branches: [verify/166-mac-snapshot-routing]
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    name: Focused Mac snapshot test
+    runs-on: macos-26-intel
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run the two-terminal snapshot scenario
+        run: |
+          git diff --exit-code 56ca9610632523a8986fa77dc2cbd04478851d89 HEAD -- Sources Tests Package.swift Package.resolved
+          swift test --build-system native --filter snapshotShowsCommandOutputOnlyInTheTargetTerminal
