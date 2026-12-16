@@ -1,0 +1,23 @@
+name: Verify PR 156 iPhone drafts
+on:
+  push:
+    branches:
+      - verify/142-iphone-drafts-simulator
+permissions:
+  contents: read
+jobs:
+  composer:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Boot an iPhone simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 scripts/verify-iphone-drafts/select-simulator.py)
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          printf 'OMUX_SIMULATOR=%s\n' "$device" >> "$GITHUB_ENV"
+      - name: Verify navigation, rejected send, and disconnect
+        run: bash scripts/verify-iphone-drafts/run.sh
