@@ -1,0 +1,33 @@
+name: macOS first run and recovery walkthrough
+
+on:
+  push:
+    branches: [test/80-79-macos-walkthrough]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  walkthrough:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify and unpack the published Omux preview
+        run: |
+          set -euo pipefail
+          qa_dir="$RUNNER_TEMP/omux-walkthrough"
+          mkdir -p "$qa_dir/Applications"
+          archive="$qa_dir/omux-macos-arm64-0.2.0-212.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 150 \
+            --output "$archive" \
+            https://github.com/Omnix-hq/omux/releases/download/preview-0.2.0-211/omux-macos-arm64-0.2.0-212.zip
+          printf '%s  %s\n' 13d78601136a77aa487767b05e8400b79597a83cbb8c211b059450071d28dfc7 "$archive" | shasum -a 256 --check
+          ditto -x -k "$archive" "$qa_dir/Applications"
+          sw_vers
+          uname -m
+      - name: Launch the app and exercise both workflows
+        run: python3 -u .github/qa/macos-walkthrough.py "$RUNNER_TEMP/omux-walkthrough"
