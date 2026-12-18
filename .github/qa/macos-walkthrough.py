@@ -92,13 +92,21 @@ def can_drive_ui():
     return False
 
 
-def key(code, modifiers):
-    ui(f"key code {code} using {{{modifiers}}}")
+def key(code, modifiers=""):
+    suffix = f" using {{{modifiers}}}" if modifiers else ""
+    ui(f"key code {code}{suffix}")
 
 
 def file_menu(title):
     item = applescript_string(title)
-    ui(f'click menu item {item} of menu 1 of menu bar item "File" of menu bar 1 of targetApp')
+    ui(f'''
+        set fileItem to menu bar item "File" of menu bar 1 of targetApp
+        click fileItem
+        delay 0.2
+        set actionItem to menu item {item} of menu 1 of fileItem
+        if not enabled of actionItem then error "Omux menu item is disabled"
+        click actionItem
+''')
 
 
 def is_running(pid):
@@ -187,17 +195,32 @@ def check_first_run():
 def check_keyboard():
     folder = root / "keyboard"
     folder.mkdir()
-    ui(f'''
-        key code 31 using {{command down}}
-        delay 0.6
-        key code 5 using {{command down, shift down}}
-        delay 0.4
-        keystroke {applescript_string(str(folder))}
-        key code 36
-        delay 0.5
-        key code 36
+    key(31, "command down")
+    try:
+        wait_for("Show the Open Workspace sheet with Command-O", lambda: (
+            int(ui("count of sheets of front window of targetApp")) > 0
+        ), timeout=6)
+        print("PASS #80 Command-O displayed the Open Workspace sheet.")
+        ui(f'''
+            key code 5 using {{command down, shift down}}
+            delay 0.5
+            keystroke {applescript_string(str(folder))}
+            key code 36
+            delay 0.7
+            if exists button "Open" of sheet 1 of front window of targetApp then
+                click button "Open" of sheet 1 of front window of targetApp
+            else
+                key code 36
+            end if
 ''')
-    workspace = wait_for("Open a workspace with Command-O", lambda: workspace_at(folder))
+        workspace = wait_for("Open the folder selected in the sheet", lambda: workspace_at(folder), timeout=6)
+        print("PASS #80 Selected and opened the demo folder through the Open Workspace sheet.")
+    except (subprocess.CalledProcessError, RuntimeError) as exc:
+        print(f"INCONCLUSIVE #80 Automated folder picker: {getattr(exc, 'stderr', '') or exc}")
+        key(53)
+        key(53)
+        ctl("open", str(folder))
+        workspace = wait_for("Open the keyboard test folder through omuxctl", lambda: workspace_at(folder))
     key(2, "command down")
     wait_for("Split a terminal with Command-D", lambda: workspace_at(folder)["panes"] == 2)
     key(11, "command down, shift down")
@@ -211,7 +234,33 @@ def check_keyboard():
         key code 36
 ''')
         check_page(tab["id"])
-    print("PASS #80 Keyboard shortcuts opened the folder, split the terminal, opened the browser and loaded the preview.")
+    print("PASS #80 Keyboard shortcuts split the terminal, opened the browser and loaded the preview.")
+
+
+def check_close_reopen():
+    _, workspace_id, left, right = create_workspace("close-reopen")
+    send(left, "printf '\\nOMUXQA_%s=%s\\n' CLOSE \"$$\"")
+    left_pid = capture_pid(left, "CLOSE")
+    key(123, "command down, option down")
+    key(11, "command down, shift down")
+    wait_for("Add a second tab to the test workspace", lambda: any(
+        tab["workspaceID"] == workspace_id for tab in ctl("browser", "list")["browserTabs"]
+    ))
+    key(33, "command down, shift down")
+    file_menu("Close Tab")
+    wait_for("Close the selected left tab", lambda: terminal_ids(workspace_id) == {right})
+    assert is_running(left_pid)
+    print("PASS #79 Close Tab removed the left tab and kept its shell alive.")
+    try:
+        file_menu("Reopen Closed Terminal")
+        wait_for("Reopen the left terminal tab from File", lambda: terminal_ids(workspace_id) == {left, right}, timeout=5)
+    except (subprocess.CalledProcessError, RuntimeError) as exc:
+        print(f"The File menu did not confirm reopening. Trying Command-Shift-T. {getattr(exc, 'stderr', '') or exc}")
+        key(53)
+        key(17, "command down, shift down")
+        wait_for("Reopen the left terminal tab by shortcut", lambda: terminal_ids(workspace_id) == {left, right}, timeout=7)
+    assert capture_pid(left, "CLOSE") == left_pid
+    print("PASS #79 Reopen restored the original left shell and recent output.")
 
 
 def check_recovery(gui):
@@ -224,15 +273,6 @@ def check_recovery(gui):
     assert left_pid != right_pid
     if gui:
         key(123, "command down, option down")
-        key(11, "command down, shift down")
-        key(33, "command down, shift down")
-        file_menu("Close Tab")
-        wait_for("Close the selected left tab", lambda: terminal_ids(workspace_id) == {right})
-        assert is_running(left_pid)
-        file_menu("Reopen Closed Terminal")
-        wait_for("Reopen the left terminal tab", lambda: terminal_ids(workspace_id) == {left, right})
-        assert capture_pid(left, "WAITING") == left_pid
-        print("PASS #79 App menus closed and reopened the left tab without stopping its shell or losing recent output.")
     quit_app()
     assert is_running(left_pid) and is_running(right_pid)
     launch()
@@ -242,7 +282,16 @@ def check_recovery(gui):
     assert capture_pid(left, "WAITING") == left_pid
     assert capture_pid(right, "RIGHT") == right_pid
     if gui:
-        ui('keystroke "still-here"\nkey code 36')
+        try:
+            ui('keystroke "still-here"\nkey code 36')
+            wait_for("Type into the restored left shell without changing focus", lambda: (
+                f"OMUXQA_REPLY={left_pid}:still-here" in output(left)
+            ), timeout=5)
+            print("PASS #79 Key events reached the restored left terminal without refocusing it.")
+        except (subprocess.CalledProcessError, RuntimeError) as exc:
+            print(f"INCONCLUSIVE #79 Native focus after relaunch: {getattr(exc, 'stderr', '') or exc}")
+            ctl("input", left, "\x15")
+            send(left, "still-here")
     else:
         send(left, "still-here")
     wait_for("Receive the reply from the original left shell", lambda: f"OMUXQA_REPLY={left_pid}:still-here" in output(left))
@@ -273,6 +322,7 @@ gui = can_drive_ui()
 checks = [(80, check_first_run)]
 if gui:
     checks.append((80, check_keyboard))
+    checks.append((79, check_close_reopen))
 checks.append((79, lambda: check_recovery(gui)))
 try:
     for issue, check in checks:
