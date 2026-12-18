@@ -63,6 +63,44 @@ print(app.processIdentifier)
     wait_for("Omux quit", lambda: not is_running(pid))
 
 
+def applescript_string(value):
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def ui(action):
+    identifier = applescript_string(info["CFBundleIdentifier"])
+    return run("/usr/bin/osascript", "-e", f'''
+with timeout of 6 seconds
+    tell application "System Events"
+        set targetApp to first application process whose bundle identifier is {identifier}
+        set frontmost of targetApp to true
+        {action}
+    end tell
+end timeout
+''', timeout=10)
+
+
+def can_drive_ui():
+    swift = "import ApplicationServices; import CoreGraphics; print(AXIsProcessTrusted() && CGPreflightPostEventAccess())"
+    try:
+        if run("/usr/bin/swift", "-e", swift, timeout=45).strip() == "true":
+            ui("get frontmost of targetApp")
+            return True
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        print(f"GUI permission check unavailable: {getattr(exc, 'stderr', '') or exc}")
+    print("SKIP Native keyboard and menu checks. The runner has no usable macOS GUI automation permission.")
+    return False
+
+
+def key(code, modifiers):
+    ui(f"key code {code} using {{{modifiers}}}")
+
+
+def file_menu(title):
+    item = applescript_string(title)
+    ui(f'click menu item {item} of menu 1 of menu bar item "File" of menu bar 1 of targetApp')
+
+
 def is_running(pid):
     try:
         os.kill(pid, 0)
@@ -114,31 +152,69 @@ def capture_pid(terminal_id, tag):
     return wait_for(f"Read the {tag} marker", find_pid)
 
 
-def check_first_run():
-    folder, workspace_id, left, _ = create_workspace("first-run")
-    send(left, f"if [ \"$(pwd -P)\" = {shlex.quote(str(folder))} ]; then printf '\\nOMUXQA_%s\\n' CWD; fi")
-    wait_for("Run a terminal command in the demo folder", lambda: "OMUXQA_CWD" in output(left))
-    print("PASS #80 Open project, run pwd in the project, and create a right split through omuxctl.")
-
+@contextlib.contextmanager
+def preview_server(folder):
     (folder / "index.html").write_text("<h1>OMUX-QA-PREVIEW</h1>\n", encoding="utf-8")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            url = f"http://127.0.0.1:{server.server_port}/"
-            tab, = ctl("browser", "open", url)["browserTabs"]
-            assert tab["workspaceID"] == workspace_id
-            wait_for("Render the loopback preview in WebKit", lambda: (
-                ctl("browser", "inspect", tab["id"], "h1")["page"]["text"] == "OMUX-QA-PREVIEW"
-            ))
-            print("PASS #80 Omux's browser rendered the localhost marker.")
+            yield f"http://127.0.0.1:{server.server_port}/"
         finally:
             server.shutdown()
             thread.join()
 
 
-def check_recovery():
+def check_page(tab_id):
+    wait_for("Render the loopback preview in WebKit", lambda: (
+        ctl("browser", "inspect", tab_id, "h1")["page"]["text"] == "OMUX-QA-PREVIEW"
+    ))
+
+
+def check_first_run():
+    folder, workspace_id, left, _ = create_workspace("first-run")
+    send(left, f"if [ \"$(pwd -P)\" = {shlex.quote(str(folder))} ]; then printf '\\nOMUXQA_%s\\n' CWD; fi")
+    wait_for("Run a terminal command in the demo folder", lambda: "OMUXQA_CWD" in output(left))
+    print("PASS #80 Open project, run pwd in the project, and create a right split through omuxctl.")
+    with preview_server(folder) as url:
+        tab, = ctl("browser", "open", url)["browserTabs"]
+        assert tab["workspaceID"] == workspace_id
+        check_page(tab["id"])
+        print("PASS #80 Omux's browser rendered the localhost marker.")
+
+
+def check_keyboard():
+    folder = root / "keyboard"
+    folder.mkdir()
+    ui(f'''
+        key code 31 using {{command down}}
+        delay 0.6
+        key code 5 using {{command down, shift down}}
+        delay 0.4
+        keystroke {applescript_string(str(folder))}
+        key code 36
+        delay 0.5
+        key code 36
+''')
+    workspace = wait_for("Open a workspace with Command-O", lambda: workspace_at(folder))
+    key(2, "command down")
+    wait_for("Split a terminal with Command-D", lambda: workspace_at(folder)["panes"] == 2)
+    key(11, "command down, shift down")
+    tab = wait_for("Open a browser tab with Command-Shift-B", lambda: next((
+        item for item in ctl("browser", "list")["browserTabs"] if item["workspaceID"] == workspace["id"]
+    ), None))
+    with preview_server(folder) as url:
+        ui(f'''
+        key code 37 using {{command down}}
+        keystroke {applescript_string(url)}
+        key code 36
+''')
+        check_page(tab["id"])
+    print("PASS #80 Keyboard shortcuts opened the folder, split the terminal, opened the browser and loaded the preview.")
+
+
+def check_recovery(gui):
     folder, workspace_id, left, right = create_workspace("recovery")
     send(right, "printf '\\nOMUXQA_%s=%s\\n' RIGHT \"$$\"")
     send(left, "printf '\\nOMUXQA_%s=%s\\n' WAITING \"$$\"; IFS= read -r answer; "
@@ -146,6 +222,17 @@ def check_recovery():
     right_pid = capture_pid(right, "RIGHT")
     left_pid = capture_pid(left, "WAITING")
     assert left_pid != right_pid
+    if gui:
+        key(123, "command down, option down")
+        key(11, "command down, shift down")
+        key(33, "command down, shift down")
+        file_menu("Close Tab")
+        wait_for("Close the selected left tab", lambda: terminal_ids(workspace_id) == {right})
+        assert is_running(left_pid)
+        file_menu("Reopen Closed Terminal")
+        wait_for("Reopen the left terminal tab", lambda: terminal_ids(workspace_id) == {left, right})
+        assert capture_pid(left, "WAITING") == left_pid
+        print("PASS #79 App menus closed and reopened the left tab without stopping its shell or losing recent output.")
     quit_app()
     assert is_running(left_pid) and is_running(right_pid)
     launch()
@@ -154,16 +241,23 @@ def check_recovery():
     wait_for("Reattach both terminal IDs", lambda: terminal_ids(workspace_id) == {left, right})
     assert capture_pid(left, "WAITING") == left_pid
     assert capture_pid(right, "RIGHT") == right_pid
-    send(left, "still-here")
+    if gui:
+        ui('keystroke "still-here"\nkey code 36')
+    else:
+        send(left, "still-here")
     wait_for("Receive the reply from the original left shell", lambda: f"OMUXQA_REPLY={left_pid}:still-here" in output(left))
     send(right, "printf '\\nOMUXQA_%s=%s\\n' RIGHT_AFTER \"$$\"")
     assert capture_pid(right, "RIGHT_AFTER") == right_pid
     print("PASS #79 Quit and relaunch restored the selected workspace, two panes, both terminal IDs, original PIDs and recent output. Both shells accepted input.")
 
-    send(left, "exit")
+    if gui:
+        file_menu("End Terminal Session")
+    else:
+        send(left, "exit")
     wait_for("Stop the left shell after exit", lambda: not is_running(left_pid))
     assert is_running(right_pid)
-    print("PASS #79 Exiting the left shell stopped its PID and left the right shell running.")
+    action = "End Terminal Session" if gui else "Exiting the left shell"
+    print(f"PASS #79 {action} stopped the left PID and left the right shell running.")
     send(right, "exit")
     wait_for("Stop the right demo shell", lambda: not is_running(right_pid))
 
@@ -175,8 +269,13 @@ print("PASS #80 Published archive checksum and application code signature verifi
 launch()
 print("PASS #80 Launched the published app with Launch Services.")
 failed = []
+gui = can_drive_ui()
+checks = [(80, check_first_run)]
+if gui:
+    checks.append((80, check_keyboard))
+checks.append((79, lambda: check_recovery(gui)))
 try:
-    for issue, check in [(80, check_first_run), (79, check_recovery)]:
+    for issue, check in checks:
         try:
             check()
         except Exception:
